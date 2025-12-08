@@ -26,20 +26,22 @@ def plot_results(predictions, actuals, num_nodes, node_names=["CN", "US", "UK", 
     
     for i in range(num_nodes):
         ax = axes[i]
-        
-        # 绘制实际对数回报
-        ax.plot(actuals[:, i], label=f'{node_names[i]} 实际值', color='blue', linewidth=1)
+        # 定义 X 轴索引
+        x_indices = np.arange(len(actuals[:, i]))
+
+        # 绘制实际对数回报 (使用原始索引 [0, 1, 2, ...])
+        ax.plot(x_indices, actuals[:, i], label=f'{node_names[i]} REAL', color='blue', linewidth=1)
         
         # 绘制预测对数回报
-        ax.plot(predictions[:, i], label=f'{node_names[i]} 预测值', color='red', linestyle='--', linewidth=1)
+        ax.plot(x_indices - 1, predictions[:, i], label=f'{node_names[i]} PREDICT', color='red', linestyle='--', linewidth=1)
         
-        ax.set_title(f'{node_names[i]} 汇率预测 (测试集)', fontsize=14)
-        ax.set_xlabel('时间步 (测试样本)', fontsize=12)
-        ax.set_ylabel('对数回报率', fontsize=12)
+        ax.set_title(f'{node_names[i]} FX_PREDIC', fontsize=14)
+        ax.set_xlabel('TIME STEP', fontsize=12)
+        ax.set_ylabel('LOG RATE', fontsize=12)
         ax.legend()
         ax.grid(True, linestyle=':', alpha=0.6)
         
-    plt.suptitle('ST-GCN-Base 模型汇率预测结果对比', fontsize=16)
+    plt.suptitle('ST-GCN-Base FX_PREDIC', fontsize=16)
     plt.tight_layout(rect=[0, 0.03, 1, 0.95]) # Adjust layout to make room for suptitle
     plt.savefig('exchange_rate_predictions.png')
     plt.close(fig)
@@ -80,7 +82,7 @@ def main():
     print(">>> Loading Data...")
     
     # 定义处理后数据的存档路径
-    data_dir = './data/'
+    data_dir = './raw_data_output/'
     X_SAVE_PATH = os.path.join(data_dir, 'X_tensor.pt')
     A_SAVE_PATH = os.path.join(data_dir, 'A_trade.pt') 
     
@@ -91,8 +93,7 @@ def main():
         A = torch.load(A_SAVE_PATH).to(cfg.DEVICE)
     else:
         print("--- Archived data not found. Generating and processing data. ---")
-        raw_data = generate_mock_data()
-        X_np, _ = process_data(raw_data) # (Total_Time, Nodes, Features)
+        X_np, _ = process_data() # (Total_Time, Nodes, Features)
         A_np = build_adjacency_matrix()  # (Nodes, Nodes)
         
         # 转换为 Tensor
@@ -135,7 +136,7 @@ def main():
     # 3. Training Loop
     print(">>> Starting Training...")
     # NOTE: Using temporary weights to ensure model.load_state_dict() doesn't fail
-    temp_save_path = "temp_stgcn_base_model.pth" 
+    temp_save_path = "./model/temp_stgcn_base_model.pth" 
     torch.save(model.state_dict(), temp_save_path) # Save initial state
     best_loss = float('inf')
     
@@ -169,8 +170,11 @@ def main():
             torch.save(model.state_dict(), cfg.MODEL_SAVE_PATH)
             
     # Final weights might be in temp path if no improvement occurred
+    print(">>> best model loss:", best_loss)
     if not os.path.exists(cfg.MODEL_SAVE_PATH):
         os.rename(temp_save_path, cfg.MODEL_SAVE_PATH)
+    else:
+        os.remove(temp_save_path)
 
     # 4. Evaluation
     print(">>> Evaluating...")

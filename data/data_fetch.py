@@ -2,6 +2,7 @@ import pandas as pd
 import numpy as np
 import torch
 from sklearn.preprocessing import StandardScaler
+import os
 
 # ==========================================
 # 1. 配置参数
@@ -10,44 +11,79 @@ COUNTRIES = ['CN', 'US', 'UK', 'JP']  # 节点列表 (N=4)
 START_DATE = '2006-01-01'
 END_DATE = '2023-12-31'
 FREQ = 'M' # 月度频率
+DATA_DIR = 'raw_data_output'
 
 # 特征列表 (根据文档描述)
 # 注意：'ExRate_Close' 是原始价格，用于计算 'ExRate_LogRet'
-RAW_FEATURES = ['CPI', 'PolicyRate', 'RealGDP', 'Equity_Close', 'BondYield_10Y', 'ExRate_Close']
-FINAL_FEATURES = ['CPI', 'PolicyRate', 'RealGDP', 'Equity_Ret', 'BondYield_10Y', 'ExRate_LogRet']
+RAW_FEATURES = ['CPI', 'PolicyRate', 'RealGDP', 'Equity_Close', 'ExRate_Close']
+FINAL_FEATURES = ['CPI', 'PolicyRate', 'RealGDP', 'Equity_Ret', 'ExRate_LogRet']
 
 # ==========================================
 # 2. 模拟数据生成 (实际使用时请替换为读取 Excel/CSV)
 # ==========================================
 def generate_mock_data():
     """
-    生成模拟的原始数据。
+    生成模拟的原始数据，并注入 UIP 关系。
     实际项目中，请用 pd.read_csv() 或 pd.read_excel() 替换此部分。
     """
     dates = pd.date_range(start=START_DATE, end=END_DATE, freq='M')
     quarterly_dates = pd.date_range(start=START_DATE, end=END_DATE, freq='Q')
+    total_time = len(dates)
     
+    # 1. 生成所有国家的政策利率 (PolicyRate - 关键特征)
+    policy_rates = pd.DataFrame(index=dates)
+    
+    # US (Node 1) is the base rate
+    us_rate = np.linspace(0.01, 0.05, total_time) + np.random.normal(0, 0.002, total_time)
+    policy_rates['US'] = us_rate
+    
+    # Other countries rates: simulate random differences
+    for country in ['CN', 'UK', 'JP']:
+        rates = us_rate * np.random.uniform(0.8, 1.2) + np.random.normal(0, 0.001, total_time)
+        policy_rates[country] = rates
+        
+    # 2. 计算基于 UIP 的目标汇率对数回报 (Target Log Ret)
+    # Target LogRet_t ≈ (r_i,t-1 - r_US,t-1) * Beta + Noise
+    
+    # Policy Rate Difference (i - US)
+    rate_diff = policy_rates.drop(columns=['US']).sub(policy_rates['US'], axis=0)
+    
+    # 滞后 1 期的差异影响当期汇率变化
+    target_log_ret = rate_diff.shift(1).fillna(0) * 0.5 
+    
+    # 添加小噪声
+    for col in target_log_ret.columns:
+        target_log_ret[col] += np.random.normal(0, 0.0005, total_time)
+    
+    # 3. 为每个国家构建数据框架 (注入 PolicyRate 和 ExRate_Close)
     data_dict = {}
-    
     for country in COUNTRIES:
-        # 创建月度数据框架
         df = pd.DataFrame(index=dates)
         
-        # 模拟月度数据
-        df['CPI'] = np.random.normal(100, 2, len(dates)) # 模拟CPI
-        df['PolicyRate'] = np.random.uniform(0, 5, len(dates)) # 模拟利率
-        df['BondYield_10Y'] = np.random.uniform(1, 4, len(dates)) # 模拟国债
+        # --- PolicyRate (直接使用生成的序列) ---
+        df['PolicyRate'] = policy_rates[country]
         
-        # 模拟金融市场价格 (用于计算收益率)
-        # 股票价格 (随机游走)
-        df['Equity_Close'] = 1000 * np.exp(np.cumsum(np.random.normal(0, 0.02, len(dates))))
-        # 汇率价格 (随机游走)
-        df['ExRate_Close'] = 7.0 * np.exp(np.cumsum(np.random.normal(0, 0.01, len(dates))))
+        # --- ExRate_Close (基于 Target Log Ret 重构价格) ---
+        if country == 'US':
+            # US ExRate_Close is a random walk (its log ret should be near zero)
+            df['ExRate_Close'] = 1.0 + np.cumsum(np.random.normal(0, 0.0001, total_time))
+        else:
+            # Reconstruct ExRate_Close from Target Log Ret
+            initial_price = 7.0 if country == 'CN' else 1.2 # Base price
+            
+            # E_t = E_{t-1} * exp(Target Log Ret_t)
+            # 使用累积求和的指数形式来计算价格序列
+            series = initial_price * np.exp(target_log_ret[country].cumsum()).shift(1).fillna(1.0)
+            df['ExRate_Close'] = series
+
         
+        # --- 其他特征 (随机模拟不变) ---
+        df['CPI'] = np.random.normal(100, 2, total_time) # 模拟CPI
+        df['Equity_Close'] = 1000 * np.exp(np.cumsum(np.random.normal(0, 0.02, total_time))) # 模拟股票价格
+
         # 模拟季度数据 (Real GDP)
-        # 先生成季度数据，再合并
         df_q = pd.DataFrame(index=quarterly_dates)
-        df_q['RealGDP'] = np.random.uniform(2, 8, len(quarterly_dates)) # 模拟GDP增长率
+        df_q['RealGDP'] = np.random.uniform(2, 8, len(quarterly_dates)) 
         
         # 将季度数据合并到月度索引中 (此时非季度末的月份会有 NaN)
         df = df.join(df_q)
@@ -59,81 +95,121 @@ def generate_mock_data():
 # ==========================================
 # 3. 数据预处理核心逻辑
 # ==========================================
-def process_data(raw_data_dict):
+def process_data():
     """
-    处理原始数据：对齐频率、计算收益率、标准化
-    """
-    processed_data = []
+    处理真实数据：从 CSV 文件加载、对齐频率、计算收益率、标准化。
     
-    # 初始化标准化器 (对每个特征独立标准化)
-    # 注意：严格来说，Scaler应该只fit训练集，这里为了演示方便fit全量数据
+    参数:
+        raw_data_placeholder: 占位符，忽略。
+        data_dir: 存放原始 CSV 文件的目录。
+        
+    返回:
+        X_t: 3D NumPy 数组 (Time_Steps, Nodes, Features)
+        final_index: 最终对齐的时间索引
+    """
+    # 1. 初始化存储结构
+    # data_by_feature: 键为特征名，值为包含所有国家数据的 DataFrame
+    data_by_feature = {} 
+    data_dir=DATA_DIR
+
+    # 2. 从 CSV 文件加载数据并处理频率
+    for feature_name in RAW_FEATURES:
+        file_path = os.path.join(data_dir, f"{feature_name}_raw.csv")
+        
+        if not os.path.exists(file_path):
+            print(f"警告: 缺少文件 {file_path}，跳过此特征。")
+            continue
+            
+        # 读取数据，并将第一列（时间）设为索引
+        df = pd.read_csv(file_path, index_col=0, parse_dates=True)
+        df.index = pd.to_datetime(df.index)
+        
+        # 统一将所有数据对齐到月度频率，取月末值
+        df_monthly = df.resample('ME').last() 
+        
+        # 频率特殊处理: RealGDP
+        if feature_name == 'RealGDP':
+            for country in COUNTRIES:
+                if country not in df_monthly.columns: continue
+                
+                series = df_monthly[country].dropna()
+                
+                # US RealGDP: 季度数据 (由上一步 resample('M').last() 处理，留下了 NaN)
+                if country == 'US':
+                    # Quarter-end data (Q) to Monthly (M) ffill
+                    # 直接对已月度索引的序列进行 ffill (重复 within months)
+                    df_monthly[country] = series.ffill() 
+                else:
+                    # CN, UK, JP RealGDP: 年度数据 (Annual, A)
+                    # 重新对年度数据进行对齐和 ffill (确保年内重复)
+                    # 步骤: 1. 确保数据点在年末 (resample('A').last()) 2. Ffill 到月度
+                    series_annual = series.resample('YE').last().resample('ME').ffill()
+                    df_monthly[country] = series_annual
+
+        # 确保 RealGDP 开头可能出现的 NaNs 被后向填充处理
+        if feature_name == 'RealGDP':
+            df_monthly = df_monthly.ffill().bfill()
+        
+        data_by_feature[feature_name] = df_monthly
+
+    # 3. 数据计算和清理 (转换为按国家键控的字典，便于计算收益率)
+    country_dfs = {country: pd.DataFrame(index=df_monthly.index) for country in COUNTRIES}
+    
+    for feature_name, df_feature in data_by_feature.items():
+        for country in COUNTRIES:
+            if country in df_feature.columns:
+                country_dfs[country][feature_name] = df_feature[country]
+    
+    # 3.1. 计算金融特征 (收益率)
+    for country in COUNTRIES:
+        df = country_dfs[country]
+        if 'Equity_Close' in df.columns:
+            # 股票收益率 (月度百分比变化)
+            df['Equity_Ret'] = df['Equity_Close'].pct_change()
+        if 'ExRate_Close' in df.columns:
+            # 汇率对数收益率 (目标)
+            df['ExRate_LogRet'] = np.log(df['ExRate_Close'] / df['ExRate_Close'].shift(1))
+            
+        # 仅保留最终特征
+        country_dfs[country] = df[FINAL_FEATURES]
+
+    # 4. 找到最终公共时间索引 (取所有国家数据非NaN行的交集)
+    final_index = country_dfs[COUNTRIES[0]].dropna(how='any').index
+    for country in COUNTRIES[1:]:
+        final_index = final_index.intersection(country_dfs[country].dropna(how='any').index)
+
+    # 5. 标准化 (Z-Score)
+    all_countries_df = pd.DataFrame()
+    for country in COUNTRIES:
+        # 仅保留公共索引的数据进行标准化
+        df_clean = country_dfs[country].loc[final_index].copy()
+        df_clean['Country'] = country
+        all_countries_df = pd.concat([all_countries_df, df_clean])
+        country_dfs[country] = df_clean.drop(columns=['Country']) # 移除临时列
+
     scalers = {feat: StandardScaler() for feat in FINAL_FEATURES}
     
-    # 临时存储所有国家的数据以进行统一标准化fit
-    all_countries_df = pd.DataFrame()
-
-    # --- 第一步：单国家内部处理 ---
-    country_dfs = {}
-    for country in COUNTRIES:
-        df = raw_data_dict[country].copy()
-        
-        # 1. 处理季度数据 (Real GDP)
-        # 文档要求："repeated within months" -> 使用前向填充 (ffill)
-        df['RealGDP'] = df['RealGDP'].ffill()
-        # 如果开头有NaN (因为第一个季度数据还没出)，用后向填充兜底
-        df['RealGDP'] = df['RealGDP'].bfill()
-        
-        # 2. 计算金融特征 (收益率)
-        # 股票收益率
-        df['Equity_Ret'] = df['Equity_Close'].pct_change()
-        # 汇率对数收益率 (Target) -> ln(Pt / Pt-1)
-        df['ExRate_LogRet'] = np.log(df['ExRate_Close'] / df['ExRate_Close'].shift(1))
-        
-        # 3. 去除因计算差分产生的 NaN (通常是第一行)
-        df = df.dropna()
-        
-        # 仅保留最终需要的特征列
-        df = df[FINAL_FEATURES]
-        
-        country_dfs[country] = df
-        
-        # 堆叠用于Scaler训练
-        df_with_label = df.copy()
-        df_with_label['Country'] = country
-        all_countries_df = pd.concat([all_countries_df, df_with_label])
-
-    # --- 第二步：标准化 (Z-Score) ---
-    # 对每一列特征进行标准化，消除量纲差异 (如 GDP是百分比，CPI是指数)
     for feat in FINAL_FEATURES:
-        # Fit
         scalers[feat].fit(all_countries_df[[feat]])
         
-        # Transform 每个国家
         for country in COUNTRIES:
             country_dfs[country][feat] = scalers[feat].transform(country_dfs[country][[feat]])
 
-    # --- 第三步：构建节点特征矩阵 X_t ---
-    # 最终形状: (Time_Steps, Nodes, Features)
-    # 确保所有国家的时间索引完全一致
-    common_index = country_dfs[COUNTRIES[0]].index
-    
-    # 将字典转换为 3D 数组
-    # 维度 0: 时间
-    # 维度 1: 国家 (CN, US, UK, JP)
-    # 维度 2: 特征
+
+    # 6. 构建节点特征矩阵 X_t
     X_list = []
-    for t in range(len(common_index)):
+    
+    for t in final_index:
         node_features_at_t = []
         for country in COUNTRIES:
             # 获取该国家在 t 时刻的特征向量
-            vals = country_dfs[country].iloc[t].values
+            vals = country_dfs[country].loc[t, FINAL_FEATURES].values
             node_features_at_t.append(vals)
         X_list.append(node_features_at_t)
     
     X_t = np.array(X_list, dtype=np.float32)
     
-    return X_t, common_index
-
+    return X_t, final_index
 # ==========================================
 # 4. 构建静态邻接矩阵 (Fixed Trade Graph)
 # ==========================================
@@ -145,16 +221,17 @@ def build_adjacency_matrix():
     # 这里使用硬编码的示例权重。
     # 实际操作中：下载 IMF DOTS 数据 -> 计算双边贸易额 -> 归一化
     # 顺序对应: CN, US, UK, JP
+    # 横向指进口，纵向指出口
     
     # 假设矩阵 A_ij 表示 j 对 i 的影响 (或 i 与 j 的连接强度)
     # 行归一化通常用于 GCN
     
     raw_weights = np.array([
         # CN,  US,   UK,   JP  (列)
-        [0.0,  0.50, 0.10, 0.20], # CN (行)
-        [0.40, 0.0,  0.15, 0.10], # US
-        [0.10, 0.20, 0.0,  0.05], # UK
-        [0.25, 0.15, 0.05, 0.0 ]  # JP
+        [0.0,  5, 0.7, 7.2], # CN (行)
+        [15.7, 0.0,  2.3, 7], # US
+        [2.2, 2.4, 0.0,  0.7], # UK
+        [6.2, 3.3, 0.3, 0.0 ]  # JP
     ])
     
     # 添加自环 (Self-loop)，即国家受自身历史影响，通常设为 1
