@@ -52,18 +52,32 @@ class STGCN_Base(nn.Module):
         # Reshape back to (Batch, Time, Nodes, Hidden) for Spatial
         h_temporal = h_temporal.view(B, N, -1, T).permute(0, 3, 1, 2)
         
-        # --- Spatial Pass ---
-        h_spatial = self.spatial_layer(h_temporal, adj)
+        # # --- Spatial Pass ---
+        # h_spatial = self.spatial_layer(h_temporal, adj)
         
-        # --- Fusion Pass ---
+        # # --- Fusion Pass ---
+        # z = self.fusion_layer(h_temporal, h_spatial)
+        # # z shape: (Batch, Time, Nodes, Hidden)
+        
+        # # --- Prediction ---
+        # # We only care about predicting the Next Step based on the Last Step in the sequence
+        # # Take the last time step T
+        # z_last = z[:, -1, :, :] # (Batch, Nodes, Hidden)
+        
+        # prediction = self.regressor(z_last) # (Batch, Nodes, 1)
+        
+        # return prediction.squeeze(-1) # (Batch, Nodes)
+        
+        # --- Spatial Pass (修改：接收注意力权重) ---
+        h_spatial, att_weights = self.spatial_layer(h_temporal, adj)
+        
+        # --- Fusion Pass ...
         z = self.fusion_layer(h_temporal, h_spatial)
-        # z shape: (Batch, Time, Nodes, Hidden)
         
         # --- Prediction ---
-        # We only care about predicting the Next Step based on the Last Step in the sequence
-        # Take the last time step T
-        z_last = z[:, -1, :, :] # (Batch, Nodes, Hidden)
+        # 取最后一个时间步进行预测
+        z_last = z[:, -1, :, :] 
+        prediction = self.regressor(z_last) 
         
-        prediction = self.regressor(z_last) # (Batch, Nodes, 1)
-        
-        return prediction.squeeze(-1) # (Batch, Nodes)
+        # --- 修改：返回预测值和最后一刻的注意力分布 ---
+        return prediction.squeeze(-1), att_weights[:, -1, :, :]

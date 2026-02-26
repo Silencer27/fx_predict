@@ -12,7 +12,7 @@ from data.data_fetch import process_data, build_adjacency_matrix, DATA_DIR as RA
 
 # Trainer Modules (New imports)
 from stgcn_train import run_stgcn_training, prepare_sliding_window_data
-from baseline_train import run_baseline_training
+from model.baseline_train import run_baseline_training
 
 
 # --- Matplotlib Config (for Chinese plotting) ---
@@ -40,7 +40,7 @@ def plot_comparison(stgcn_preds, baseline_results, actuals, num_nodes, node_name
     # Define models and colors for plotting
     models = {
         'ST-GCN': (stgcn_preds, 'red', '-'),
-        'Naive': (baseline_results['Naive'][1], 'orange', '--'),
+        'Naive': (baseline_results['CNN'][1], 'orange', '--'),
         'LinearReg': (baseline_results['LinearRegression'][1], 'green', ':'),
     }
 
@@ -64,7 +64,7 @@ def plot_comparison(stgcn_preds, baseline_results, actuals, num_nodes, node_name
         
     plt.suptitle('ST-GCN 与基准模型预测结果对比', fontsize=18)
     plt.tight_layout(rect=[0, 0.03, 1, 0.95]) 
-    plt.savefig('comparison_predictions.png')
+    plt.savefig('./data/comparison_predictions.png')
     plt.close(fig)
     print("\nComparison plot saved to comparison_predictions.png")
 

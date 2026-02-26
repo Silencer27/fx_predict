@@ -207,5 +207,113 @@ def main():
     
     print("Done!")
 
+def run_stgcn_training(train_x, train_y, test_x, test_y, cfg, verbose=True):
+    """
+    Trains and evaluates the ST-GCN model.
+    Returns: test_mse, all_preds, all_targets
+    """
+    if verbose:
+        print("\n--- 🧠 Starting ST-GCN Training ---")
+
+    # Assuming adj matrix (A) is the same for all splits
+    A_np = build_adjacency_matrix()
+    A = torch.tensor(A_np, dtype=torch.float32).to(cfg.DEVICE)
+    
+    train_loader = DataLoader(TensorDataset(train_x, train_y), batch_size=cfg.BATCH_SIZE, shuffle=True)
+    test_loader = DataLoader(TensorDataset(test_x, test_y), batch_size=cfg.BATCH_SIZE, shuffle=False)
+
+    model = STGCN_Base(
+        num_nodes=cfg.NUM_NODES,
+        num_features=cfg.NUM_FEATURES,
+        hidden_dim=cfg.HIDDEN_DIM,
+        dropout=cfg.DROPOUT
+    ).to(cfg.DEVICE)
+    
+    optimizer = optim.Adam(model.parameters(), lr=cfg.LEARNING_RATE)
+    criterion = nn.MSELoss() 
+
+    # Training Loop (simplified logic for brevity)
+    best_loss = float('inf')
+    
+    for epoch in range(cfg.EPOCHS):
+        model.train()
+        total_loss = 0
+        
+        # for batch_x, batch_y in train_loader:
+        #     batch_x, batch_y = batch_x.to(cfg.DEVICE), batch_y.to(cfg.DEVICE)
+        #     optimizer.zero_grad()
+        #     preds = model(batch_x, A)
+        #     loss = criterion(preds, batch_y)
+        #     loss.backward()
+        #     optimizer.step()
+        for batch_x, batch_y in train_loader:
+            batch_x, batch_y = batch_x.to(cfg.DEVICE), batch_y.to(cfg.DEVICE)
+            optimizer.zero_grad()
+            
+            # 1. 前向传播：获取预测值和注意力矩阵
+            preds, att_matrix = model(batch_x, A) 
+            
+            # 2. 基础预测损失 (MSE)
+            loss_pred = criterion(preds, batch_y)
+            
+            # 3. UIP 约束损失 (Section 3.4)
+            # 提取当前时刻的利率：(Batch, Nodes)
+            r_all = batch_x[:, -1, :, cfg.POLICY_RATE_IDX]
+            r_us = r_all[:, cfg.US_NODE_IDX].unsqueeze(-1)
+            # 理论利差：r_i - r_us
+            uip_theoretical = r_all - r_us 
+            loss_uip = torch.mean((preds - uip_theoretical)**2)
+            
+            # 4. 贸易一致性约束损失
+            # 惩罚学习到的权重矩阵与原始贸易矩阵 A 的偏离
+            loss_trade = torch.mean((att_matrix - A.unsqueeze(0))**2)
+            
+            # 5. 复合损失计算
+            loss = loss_pred + cfg.LAMBDA_UIP * loss_uip + cfg.LAMBDA_TRADE * loss_trade
+            
+            loss.backward()
+            optimizer.step()    
+            
+            total_loss += loss.item()
+            
+        avg_loss = total_loss / len(train_loader)
+        
+        # Save logic for the best model
+        if avg_loss < best_loss:
+            best_loss = avg_loss
+            # Note: We save to the configured path
+            torch.save(model.state_dict(), cfg.MODEL_SAVE_PATH)
+        
+        if verbose and (epoch + 1) % 10 == 0:
+            print(f"ST-GCN Epoch {epoch+1}/{cfg.EPOCHS} | Train Loss: {avg_loss:.6f}")
+
+    # Evaluation
+    if os.path.exists(cfg.MODEL_SAVE_PATH):
+        model.load_state_dict(torch.load(cfg.MODEL_SAVE_PATH, weights_only=True))
+    model.eval()
+    
+    all_preds = [] 
+    all_targets = [] 
+    test_loss = 0
+    
+    with torch.no_grad():
+        for batch_x, batch_y in test_loader:
+            batch_x, batch_y = batch_x.to(cfg.DEVICE), batch_y.to(cfg.DEVICE)
+            preds, _ = model(batch_x, A)
+            test_loss += criterion(preds, batch_y).item()
+            
+            all_preds.append(preds.cpu().numpy())
+            all_targets.append(batch_y.cpu().numpy())
+
+    test_mse = test_loss / len(test_loader)
+    
+    all_preds = np.concatenate(all_preds, axis=0)
+    all_targets = np.concatenate(all_targets, axis=0)
+
+    if verbose:
+        print(f"ST-GCN Final Test MSE: {test_mse:.6f}")
+        
+    return test_mse, all_preds, all_targets
+
 if __name__ == "__main__":
     main()

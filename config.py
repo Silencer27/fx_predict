@@ -14,7 +14,7 @@ class Config:
     # Training Parameters
     BATCH_SIZE = 16
     LEARNING_RATE = 0.001
-    EPOCHS = 300
+    EPOCHS = 500
     TRAIN_SPLIT = 0.8
     
     # Hardware
@@ -22,3 +22,12 @@ class Config:
 
     # Paths
     MODEL_SAVE_PATH = "./model/stgcn_base_model.pth"
+    
+    # 理论约束权重 (Economic Constraint Weights)
+    LAMBDA_UIP = 0.1     # UIP约束权重 (对应摘要 lambda_1)
+    LAMBDA_TRADE = 0.05  # 贸易一致性权重 (对应摘要 lambda_2)
+    
+    # 特征与节点索引 (需与 data_fetch.py 保持一致)
+    # FINAL_FEATURES = ['CPI', 'PolicyRate', 'RealGDP', 'Equity_Ret', 'ExRate_LogRet']
+    POLICY_RATE_IDX = 1  # 政策利率在特征维度中的索引
+    US_NODE_IDX = 1      # 美国在节点列表 [CN, US, UK, JP] 中的索引

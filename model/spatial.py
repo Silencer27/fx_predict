@@ -62,13 +62,26 @@ class GATLayer(nn.Module):
         # If A_ij > 0, keep score e_ij. If A_ij = 0, set to very small number (softmax -> 0)
         attention = torch.where(adj > 0, e, zero_vec)
         
+        # # 5. Softmax & Dropout
+        # attention = F.softmax(attention, dim=-1)
+        # attention = self.dropout(attention)
+        
+        # # 6. Aggregation
+        # # (B*T, N, N) x (B*T, N, Out_Dim) -> (B*T, N, Out_Dim)
+        # h_prime = torch.bmm(attention, Wh)
+        
+        # # 7. Reshape back
+        # return h_prime.view(B, T, N, self.out_dim)
+        
         # 5. Softmax & Dropout
         attention = F.softmax(attention, dim=-1)
+        # --- 新增：保存原始注意力权重用于理论约束 ---
+        att_weights = attention.clone() 
         attention = self.dropout(attention)
         
         # 6. Aggregation
-        # (B*T, N, N) x (B*T, N, Out_Dim) -> (B*T, N, Out_Dim)
         h_prime = torch.bmm(attention, Wh)
         
         # 7. Reshape back
-        return h_prime.view(B, T, N, self.out_dim)
+        # --- 修改：同时返回特征和注意力矩阵 ---
+        return h_prime.view(B, T, N, self.out_dim), att_weights.view(B, T, N, N)

@@ -226,7 +226,7 @@ def build_adjacency_matrix():
     # 假设矩阵 A_ij 表示 j 对 i 的影响 (或 i 与 j 的连接强度)
     # 行归一化通常用于 GCN
     
-    raw_weights = np.array([
+    weights_state = np.array([
         # CN,  US,   UK,   JP  (列)
         [0.0,  5, 0.7, 7.2], # CN (行)
         [15.7, 0.0,  2.3, 7], # US
@@ -234,6 +234,7 @@ def build_adjacency_matrix():
         [6.2, 3.3, 0.3, 0.0 ]  # JP
     ])
     
+    raw_weights=weights_state.copy()
     # 添加自环 (Self-loop)，即国家受自身历史影响，通常设为 1
     np.fill_diagonal(raw_weights, 1.0)
     
