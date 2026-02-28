@@ -11,7 +11,7 @@ from config import Config
 from data.data_fetch import process_data, build_adjacency_matrix, DATA_DIR as RAW_DATA_DIR 
 
 # Trainer Modules (New imports)
-from stgcn_train import run_stgcn_training, prepare_sliding_window_data
+from stgcn_train import prepare_sliding_window_data, run_stgcn_training
 from baseline_train import run_baseline_training
 
 
@@ -40,7 +40,7 @@ def plot_comparison(stgcn_preds, baseline_results, actuals, num_nodes, node_name
     # Define models and colors for plotting
     models = {
         'ST-GCN': (stgcn_preds, 'red', '-'),
-        'Naive': (baseline_results['Naive'][1], 'orange', '--'),
+        'ARIMA(1,0,0)': (baseline_results['ARIMA(1,0,0)'][1], 'orange', '--'),
         'LinearReg': (baseline_results['LinearRegression'][1], 'green', ':'),
     }
 
@@ -98,7 +98,6 @@ def main():
         os.makedirs(data_dir, exist_ok=True)
         torch.save(X_full, X_SAVE_PATH)
         torch.save(A, A_SAVE_PATH)
-        A = A.to(cfg.DEVICE) 
     
     # Create Sliding Windows
     WINDOW_SIZE = 12 
