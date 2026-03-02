@@ -37,3 +37,39 @@ class CausalConv1d(nn.Module):
         
         # 3. Activation & Dropout
         return self.dropout(self.relu(out))
+    
+
+class LSTMTemporal(nn.Module):
+    """
+    替换方案：使用 LSTM 捕捉长程时间依赖
+    接口保持与 CausalConv1d 一致，接收 (Batch*Nodes, Features, Time)
+    """
+    def __init__(self, in_channels, out_channels, num_layers=1, dropout=0.2):
+        super(LSTMTemporal, self).__init__()
+        
+        # LSTM 处理序列数据，batch_first=True 表示输入为 (Batch, Time, Features)
+        self.lstm = nn.LSTM(
+            input_size=in_channels,
+            hidden_size=out_channels,
+            num_layers=num_layers,
+            batch_first=True,
+            dropout=dropout if num_layers > 1 else 0
+        )
+        self.dropout = nn.Dropout(dropout)
+
+    def forward(self, x):
+        """
+        Input x: (Batch * Nodes, Features, Time)
+        Output:  (Batch * Nodes, Out_Channels, Time)
+        """
+        # 1. 转换维度以适应 LSTM: (B*N, F, T) -> (B*N, T, F)
+        x = x.transpose(1, 2) 
+        
+        # 2. LSTM 前向计算
+        # out 形状: (Batch * Nodes, Time, Hidden)
+        out, (hn, cn) = self.lstm(x)
+        
+        # 3. 转换回原有维度: (B*N, T, Hidden) -> (B*N, Hidden, T)
+        out = out.transpose(1, 2)
+        
+        return self.dropout(out)

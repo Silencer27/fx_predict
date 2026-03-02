@@ -14,12 +14,17 @@ class Config:
     # Training Parameters
     BATCH_SIZE = 16
     LEARNING_RATE = 0.001
-    EPOCHS = 500
+    EPOCHS = 800
     TRAIN_SPLIT = 0.8
     
     # Hardware
     DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-
+    
+    # 模型加载控制 (Model Loading Control)
+    # 0: 不加载模型，从头开始训练 (Start from scratch)
+    # 1: 加载之前表现最好的模型 (Load best performing model)
+    LOAD_BEST_MODEL = 1
+    
     # Paths
     MODEL_SAVE_PATH = "./model/stgcn_base_model.pth"
     

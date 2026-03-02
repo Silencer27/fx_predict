@@ -179,22 +179,32 @@ def process_data():
         final_index = final_index.intersection(country_dfs[country].dropna(how='any').index)
 
     # 5. 标准化 (Z-Score)
+    # 我们首先收集所有国家的数据以计算全局的均值和标准差
     all_countries_df = pd.DataFrame()
     for country in COUNTRIES:
-        # 仅保留公共索引的数据进行标准化
         df_clean = country_dfs[country].loc[final_index].copy()
         df_clean['Country'] = country
         all_countries_df = pd.concat([all_countries_df, df_clean])
-        country_dfs[country] = df_clean.drop(columns=['Country']) # 移除临时列
+        country_dfs[country] = df_clean.drop(columns=['Country'])
 
-    scalers = {feat: StandardScaler() for feat in FINAL_FEATURES}
+    # --- 核心修改：定义需要标准化的特征列表，排除 'PolicyRate' ---
+    # 理由：保留利率的原始物理含义（百分比/小数），以适配 UIP 理论约束
+    features_to_scale = [feat for feat in FINAL_FEATURES if feat != 'PolicyRate']
+    
+    scalers = {feat: StandardScaler() for feat in features_to_scale}
     
     for feat in FINAL_FEATURES:
-        scalers[feat].fit(all_countries_df[[feat]])
-        
-        for country in COUNTRIES:
-            country_dfs[country][feat] = scalers[feat].transform(country_dfs[country][[feat]])
-
+        if feat in features_to_scale:
+            # 执行标准化
+            scalers[feat].fit(all_countries_df[[feat]])
+            for country in COUNTRIES:
+                country_dfs[country][feat] = scalers[feat].transform(country_dfs[country][[feat]])
+        else:
+            # 保持原样 (针对 PolicyRate)
+            print(f"Skipping normalization for: {feat}")
+            for country in COUNTRIES:
+                # 确保数据仍然只包含公共索引部分
+                country_dfs[country][feat] = country_dfs[country][feat]
 
     # 6. 构建节点特征矩阵 X_t
     X_list = []
@@ -255,7 +265,7 @@ if __name__ == "__main__":
     print(f"   - 原始特征示例: {raw_data['CN'].columns.tolist()}")
 
     print("\n2. 正在处理数据 (对齐、差分、标准化)...")
-    X_tensor_np, time_index = process_data(raw_data)
+    X_tensor_np, time_index = process_data()
     
     print("\n3. 正在构建静态贸易图...")
     A_matrix_np = build_adjacency_matrix()
@@ -269,8 +279,8 @@ if __name__ == "__main__":
     # 输出最终数据维度检查
     # ==========================================
     # 保存数据到文件，A与X
-    torch.save(A, "A_trade.pt")
-    torch.save(X, "X_tensor.pt")
+    torch.save(A, "./raw_data_output/A_trade.pt")
+    torch.save(X, "./raw_data_output/X_tensor.pt")
     print("-" * 30)
     print("数据准备完成 (Data Ready for ST-GCN-Base)")
     print("-" * 30)

@@ -47,6 +47,35 @@ def plot_results(predictions, actuals, num_nodes, node_names=["CN", "US", "UK", 
     plt.close(fig)
     print("Prediction plot saved to exchange_rate_predictions.png")
 
+def evaluate_accuracy(predictions, actuals, node_names=["CN", "US", "UK", "JP"]):
+    """
+    计算并输出涨跌判断正确次数和变动幅度的相关性。
+    predictions, actuals: (Samples, Nodes) 的 NumPy 数组 
+    """
+    num_samples, num_nodes = predictions.shape
+    print("\n" + "="*30)
+    print("📈 详细预测准确率分析 (Detailed Accuracy Analysis)")
+    print("="*30)
+
+    for i in range(num_nodes):
+        pred_i = predictions[:, i]
+        act_i = actuals[:, i]
+
+        # 1. 涨跌判断正确次数 (Directional Accuracy)
+        # 符号一致即为判断正确 [cite: 73]
+        correct_direction = np.sum(np.sign(pred_i) == np.sign(act_i))
+        direction_acc = correct_direction / num_samples
+
+        # 2. 变动幅度正确率 (使用 Pearson 相关系数衡量变动的一致性)
+        # 相关系数越接近 1，表示预测的幅度波动趋势与实际越吻合 [cite: 74]
+        correlation = np.corrcoef(pred_i, act_i)[0, 1]
+
+        print(f"国家/节点: {node_names[i]}")
+        print(f"  - 涨跌判断正确次数: {correct_direction} / {num_samples}")
+        print(f"  - 涨跌方向准确率:   {direction_acc:.2%}")
+        print(f"  - 变动幅度趋势相关性: {correlation:.4f}")
+        print("-" * 20)
+        
 
 def prepare_sliding_window_data(X_tensor, window_size=12, horizon=1):
     """
@@ -129,7 +158,19 @@ def main():
         hidden_dim=cfg.HIDDEN_DIM,
         dropout=cfg.DROPOUT
     ).to(cfg.DEVICE)
-    
+    set_epochs = cfg.EPOCHS
+    if cfg.LOAD_BEST_MODEL == 1:
+        import os
+        if os.path.exists(cfg.MODEL_SAVE_PATH):
+            print(f">>> 正在加载最佳模型权重: {cfg.MODEL_SAVE_PATH}")
+            # 使用 weights_only=True 以符合最新的 PyTorch 安全规范
+            model.load_state_dict(torch.load(cfg.MODEL_SAVE_PATH, weights_only=True, map_location=cfg.DEVICE))
+            print(">>> 加载成功！")
+            set_epochs = 200
+        else:
+            print(f">>> 警告: 未找到模型文件 {cfg.MODEL_SAVE_PATH}，将从头开始训练。")
+    else:
+        print(">>> 参数设置为 0，正在从头初始化模型...")
     optimizer = optim.Adam(model.parameters(), lr=cfg.LEARNING_RATE)
     criterion = nn.MSELoss() # Regression task
 
@@ -228,14 +269,26 @@ def run_stgcn_training(train_x, train_y, test_x, test_y, cfg, verbose=True):
         hidden_dim=cfg.HIDDEN_DIM,
         dropout=cfg.DROPOUT
     ).to(cfg.DEVICE)
-    
+    set_epochs = cfg.EPOCHS
+    if cfg.LOAD_BEST_MODEL == 1:
+        import os
+        if os.path.exists(cfg.MODEL_SAVE_PATH):
+            print(f">>> 正在加载最佳模型权重: {cfg.MODEL_SAVE_PATH}")
+            # 使用 weights_only=True 以符合最新的 PyTorch 安全规范
+            model.load_state_dict(torch.load(cfg.MODEL_SAVE_PATH, weights_only=True, map_location=cfg.DEVICE))
+            print(">>> 加载成功！")
+            set_epochs = 200
+        else:
+            print(f">>> 警告: 未找到模型文件 {cfg.MODEL_SAVE_PATH}，将从头开始训练。")
+    else:
+        print(">>> 参数设置为 0，正在从头初始化模型...")
     optimizer = optim.Adam(model.parameters(), lr=cfg.LEARNING_RATE)
     criterion = nn.MSELoss() 
 
     # Training Loop (simplified logic for brevity)
     best_loss = float('inf')
     
-    for epoch in range(cfg.EPOCHS):
+    for epoch in range(set_epochs):
         model.train()
         total_loss = 0
         
@@ -309,7 +362,10 @@ def run_stgcn_training(train_x, train_y, test_x, test_y, cfg, verbose=True):
     
     all_preds = np.concatenate(all_preds, axis=0)
     all_targets = np.concatenate(all_targets, axis=0)
-
+    # --- 新增：调用准确率评估功能 ---
+    node_list = ["CN", "US", "UK", "JP"] # 需与 data_fetch.py 一致 [cite: 10]
+    evaluate_accuracy(all_preds, all_targets, node_list)
+    
     if verbose:
         print(f"ST-GCN Final Test MSE: {test_mse:.6f}")
         

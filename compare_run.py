@@ -40,7 +40,7 @@ def plot_comparison(stgcn_preds, baseline_results, actuals, num_nodes, node_name
     # Define models and colors for plotting
     models = {
         'ST-GCN': (stgcn_preds, 'red', '-'),
-        'Naive': (baseline_results['CNN'][1], 'orange', '--'),
+        'Naive': (baseline_results['LSTM'][1], 'orange', '--'),
         'LinearReg': (baseline_results['LinearRegression'][1], 'green', ':'),
     }
 
@@ -64,7 +64,7 @@ def plot_comparison(stgcn_preds, baseline_results, actuals, num_nodes, node_name
         
     plt.suptitle('ST-GCN 与基准模型预测结果对比', fontsize=18)
     plt.tight_layout(rect=[0, 0.03, 1, 0.95]) 
-    plt.savefig('./data/comparison_predictions.png')
+    plt.savefig('./figures/comparison_predictions.png')
     plt.close(fig)
     print("\nComparison plot saved to comparison_predictions.png")
 
@@ -126,6 +126,7 @@ def main():
     print(f"ST-GCN MSE: {stgcn_mse:.8f}")
     for name, (mse, _, _) in baseline_results.items():
         print(f"{name} MSE: {mse:.8f}")
+    
 
     # 5. Plot Comparison
     plot_comparison(stgcn_preds, baseline_results, actuals, cfg.NUM_NODES)

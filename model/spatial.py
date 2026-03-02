@@ -3,6 +3,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 class GATLayer(nn.Module):
+
     """
     Section 4.2: Spatial Module
     H(S) = GAT(H_t, A_trade)
@@ -85,3 +86,7 @@ class GATLayer(nn.Module):
         # 7. Reshape back
         # --- 修改：同时返回特征和注意力矩阵 ---
         return h_prime.view(B, T, N, self.out_dim), att_weights.view(B, T, N, N)
+    
+    
+    
+

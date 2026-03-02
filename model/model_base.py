@@ -1,6 +1,6 @@
 import torch
 import torch.nn as nn
-from model.temporal import CausalConv1d
+from model.temporal import LSTMTemporal
 from model.spatial import GATLayer
 from model.fusion import FusionLayer
 
@@ -10,7 +10,12 @@ class STGCN_Base(nn.Module):
         
         # 1. Temporal Module (Section 4.1)
         # Input: (Batch*Nodes, Features, Time)
-        self.temporal_layer = CausalConv1d(
+        # self.temporal_layer = CausalConv1d(
+        #     in_channels=num_features, 
+        #     out_channels=hidden_dim, 
+        #     dropout=dropout
+        # )
+        self.temporal_layer = LSTMTemporal(
             in_channels=num_features, 
             out_channels=hidden_dim, 
             dropout=dropout
@@ -44,14 +49,16 @@ class STGCN_Base(nn.Module):
         B, T, N, F = x.size()
         
         # --- Temporal Pass ---
-        # Reshape to (Batch * Nodes, Features, Time) for Conv1d
+        # # Reshape to (Batch * Nodes, Features, Time) for Conv1d
+        # x_reshaped = x.permute(0, 2, 3, 1).contiguous().view(B*N, F, T)
+        # h_temporal = self.temporal_layer(x_reshaped) 
+        # # Output is (B*N, Hidden, T)
+        
+        # # Reshape back to (Batch, Time, Nodes, Hidden) for Spatial
+        # h_temporal = h_temporal.view(B, N, -1, T).permute(0, 3, 1, 2)
         x_reshaped = x.permute(0, 2, 3, 1).contiguous().view(B*N, F, T)
-        h_temporal = self.temporal_layer(x_reshaped) 
-        # Output is (B*N, Hidden, T)
-        
-        # Reshape back to (Batch, Time, Nodes, Hidden) for Spatial
+        h_temporal = self.temporal_layer(x_reshaped)
         h_temporal = h_temporal.view(B, N, -1, T).permute(0, 3, 1, 2)
-        
         # # --- Spatial Pass ---
         # h_spatial = self.spatial_layer(h_temporal, adj)
         

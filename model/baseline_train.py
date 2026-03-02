@@ -8,23 +8,27 @@ from sklearn.metrics import mean_squared_error
 import torch.optim as optim
 from torch.utils.data import TensorDataset, DataLoader
 
-class SimpleCNN(nn.Module):
+class SimpleLSTM(nn.Module):
     """
-    基准模型：普通 1D-CNN
-    只提取时间维度特征，忽略国家间的图空间结构。
+    基准模型：普通 LSTM
+    专门捕捉时间维度的长程依赖，不利用图结构信息。
     """
-    def __init__(self, num_nodes, num_features, hidden_dim, kernel_size=3, dropout=0.2):
-        super(SimpleCNN, self).__init__()
+    def __init__(self, num_nodes, num_features, hidden_dim, num_layers=1, dropout=0.2):
+        super(SimpleLSTM, self).__init__()
+        self.num_nodes = num_nodes
+        self.hidden_dim = hidden_dim
         
-        # 使用普通的 1D 卷积，输入形状 (Batch * Nodes, Features, Time)
-        self.conv = nn.Sequential(
-            nn.ConstantPad1d((kernel_size - 1, 0), 0), # 因果填充确保无前瞻偏差
-            nn.Conv1d(num_features, hidden_dim, kernel_size=kernel_size),
-            nn.ReLU(),
-            nn.Dropout(dropout)
+        # LSTM 层
+        # 输入形状: (Batch * Nodes, Time, Features)
+        self.lstm = nn.LSTM(
+            input_size=num_features,
+            hidden_size=hidden_dim,
+            num_layers=num_layers,
+            batch_first=True,
+            dropout=dropout if num_layers > 1 else 0
         )
         
-        # 预测层：直接从时间特征映射到预测值
+        # 预测层
         self.regressor = nn.Sequential(
             nn.Linear(hidden_dim, hidden_dim // 2),
             nn.ReLU(),
@@ -35,17 +39,24 @@ class SimpleCNN(nn.Module):
         # x: (Batch, Time, Nodes, Features)
         B, T, N, F = x.size()
         
-        # 将 Batch 和 Nodes 合并，视每个国家为独立的样本
-        x = x.permute(0, 2, 3, 1).contiguous().view(B * N, F, T)
+        # 将 Batch 和 Nodes 合并，视每个国家为独立的序列样本
+        # 调整为 (Batch * Nodes, Time, Features)
+        x = x.transpose(1, 2).reshape(B * N, T, F)
         
-        # 时间卷积特征提取
-        h = self.conv(x) # (B*N, Hidden, T)
+        # LSTM 前向传播
+        # out: (Batch * Nodes, Time, Hidden)
+        out, (hn, cn) = self.lstm(x)
         
-        # 取最后一个时间步进行回归
-        h_last = h[:, :, -1] # (B*N, Hidden)
+        # 仅取出最后一个时间步的隐藏状态进行预测
+        last_out = out[:, -1, :] 
         
-        out = self.regressor(h_last) # (B*N, 1)
-        return out.view(B, N) # 返回 (Batch, Nodes)
+        # 回归预测
+        prediction = self.regressor(last_out) 
+        
+        # 还原形状为 (Batch, Nodes)
+        return prediction.view(B, N)
+
+
 def _fit_and_predict_arima100(train_target, test_target):
     """
     Simulates ARIMA(1,0,0) prediction using Linear Regression for AR(1) coefficient.
@@ -106,44 +117,50 @@ def run_baseline_training(train_x, train_y, test_x, test_y, cfg, verbose=True):
     train_y_np = train_y.cpu().numpy()
     test_y_np = test_y.cpu().numpy()
 
-    if verbose:
-        print("\n--- 🧠 Starting CNN Baseline (No Spatial Info) ---")
     
-    #1. CNN Baseline
-    cnn_model = SimpleCNN(
+    if verbose:
+        print("\n--- 🧠 Starting LSTM Baseline (Time-series Only) ---")
+    
+    # 初始化模型
+    lstm_model = SimpleLSTM(
         num_nodes=cfg.NUM_NODES,
         num_features=cfg.NUM_FEATURES,
         hidden_dim=cfg.HIDDEN_DIM
     ).to(cfg.DEVICE)
     
-    optimizer = optim.Adam(cnn_model.parameters(), lr=cfg.LEARNING_RATE)
+    optimizer = optim.Adam(lstm_model.parameters(), lr=cfg.LEARNING_RATE)
     criterion = torch.nn.MSELoss()
     
-    train_loader = DataLoader(TensorDataset(train_x, train_y), batch_size=cfg.BATCH_SIZE, shuffle=True)
+    # 构建 DataLoader
+    train_loader = DataLoader(
+        TensorDataset(train_x, train_y), 
+        batch_size=cfg.BATCH_SIZE, 
+        shuffle=True
+    )
     
-    # 训练循环 (简单版本)
-    cnn_model.train()
-    for epoch in range(50): # 基准模型通常收敛较快
+    # 简易训练循环
+    lstm_model.train()
+    for epoch in range(50): # 基准模型训练轮次
         for bx, by in train_loader:
             bx, by = bx.to(cfg.DEVICE), by.to(cfg.DEVICE)
             optimizer.zero_grad()
-            pred = cnn_model(bx)
+            pred = lstm_model(bx)
             loss = criterion(pred, by)
             loss.backward()
             optimizer.step()
             
-    # 评估
-    cnn_model.eval()
+    # 最终评估
+    lstm_model.eval()
     with torch.no_grad():
-        test_x_dev = test_x.to(cfg.DEVICE)
-        cnn_preds = cnn_model(test_x_dev).cpu().numpy()
+        test_x_device = test_x.to(cfg.DEVICE)
+        lstm_preds = lstm_model(test_x_device).cpu().numpy()
         test_y_np = test_y.cpu().numpy()
-        cnn_mse = mean_squared_error(test_y_np, cnn_preds)
+        lstm_mse = mean_squared_error(test_y_np, lstm_preds)
         
-    results['CNN'] = (cnn_mse, cnn_preds, test_y_np)
+    results['LSTM'] = (lstm_mse, lstm_preds, test_y_np)
     
     if verbose:
-        print(f"CNN Final Test MSE: {cnn_mse:.6f}")
+        print(f"LSTM Final Test MSE: {lstm_mse:.6f}")
         
     # --- 2. Linear Regression Baseline ---
     if verbose:
